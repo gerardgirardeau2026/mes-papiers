@@ -296,8 +296,8 @@ function download(blob,name){const u=URL.createObjectURL(blob);const a=document.
 /* =================== outils externes =================== */
 const LOCAL_LIB=/^https?:$/.test(location.protocol)&&!/github\.io$/.test(location.hostname);
 const absLib=f=>new URL('lib/'+f,location.href).href;
-const LIB=LOCAL_LIB?{sb:absLib('supabase.js'),xlsx:absLib('xlsx.full.min.js')}
- :{sb:'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js',xlsx:'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js'};
+const LIB=LOCAL_LIB?{sb:absLib('supabase.js'),xlsx:absLib('xlsx.full.min.js'),pdf:absLib('pdf.min.js'),pdfWorker:absLib('pdf.worker.min.js')}
+ :{sb:'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js',xlsx:'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',pdf:'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',pdfWorker:'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'};
 const scripts={};
 function loadScript(src){return scripts[src]||(scripts[src]=new Promise((ok,ko)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>{delete scripts[src];ko(new Error('outil introuvable : '+src))};document.head.appendChild(s)}))}
 
@@ -824,8 +824,92 @@ function lireQIF(text,nom){
     else if(c==='^'){if(cur.date&&cur.mt!=null)lines.push({date:cur.date,dv:null,lib:[cur.p,cur.m].filter(Boolean).join(' ').replace(/\s+/g,' '),mt:Math.round(cur.mt*100)/100,solde:null,type:''});cur={}}}
   return lines.length?[{nom,lines,soldeFin:null,banque:null}]:[];
 }
+/* ---- lecture d'un relevé bancaire PDF (toutes banques) ----
+   Le texte du PDF est lu sur l'appareil (rien n'est envoyé). Méthode générale :
+   on repère l'en-tête des colonnes (Débit / Crédit ou Montant), chaque ligne qui commence par une date,
+   le montant à droite (sa colonne donne le sens), les lignes de détail en dessous,
+   et les lignes « SOLDE … » qui servent à vérifier que rien n'a été oublié. */
+async function lirePDF(file){
+  await loadScript(LIB.pdf);pdfjsLib.GlobalWorkerOptions.workerSrc=LIB.pdfWorker;
+  const pdf=await pdfjsLib.getDocument({data:new Uint8Array(await file.arrayBuffer())}).promise;
+  const MOIS={janv:1,jan:1,fevr:2,fev:2,mars:3,mar:3,avr:4,mai:5,juin:6,juil:7,aout:8,sept:9,sep:9,oct:10,nov:11,dec:12};
+  const sa=s=>String(s).normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+  const RE_MT=/^[-+−]?\s?\d{1,3}(?:[ .  ]?\d{3})*,\d{2}\s?(?:€|eur|euros)?\s?(?:[-+]|cr|db|dt)?$/i;
+  const num=s=>{let t=String(s).replace(/[€\s  ]|eur(os)?/gi,'');const neg=/^[-−]|[-]$|db$|dt$/i.test(t);t=t.replace(/[^\d,.]/g,'').replace(/\./g,'').replace(',','.');const v=parseFloat(t);return isNaN(v)?null:(neg?-v:v)};
+  const lignes=[];
+  for(let p=1;p<=pdf.numPages;p++){
+    const pg=await pdf.getPage(p),tc=await pg.getTextContent();
+    const its=tc.items.filter(i=>i.str&&i.str.trim()&&Math.abs(i.transform[1])<0.01&&Math.abs(i.transform[2])<0.01&&i.transform[0]>0).map(i=>({s:i.str.replace(/\s+/g,' ').trim(),x:i.transform[4],y:i.transform[5],w:i.width,h:Math.abs(i.transform[3])||8}));
+    its.sort((a,b)=>b.y-a.y||a.x-b.x);
+    const L=[];for(const it of its){const l=L.find(l=>Math.abs(l.y-it.y)<=Math.max(2,it.h*.35));if(l)l.items.push(it);else L.push({y:it.y,items:[it],page:p})}
+    for(const l of L){l.items.sort((a,b)=>a.x-b.x);l.txt=l.items.map(i=>i.s).join(' ');lignes.push(l)}
+  }
+  // date en début de ligne : 16/04/2024, 16/04/24, 16/04, 16.04.2024, 16 avr. 2024
+  const lireDate=(t,an)=>{let m=t.match(/^(\d{1,2})[\/.\-](\d{1,2})(?:[\/.\-](\d{2,4}))?\b/);
+    if(m){let y=m[3]?+m[3]:an||new Date().getFullYear();if(y<100)y+=2000;return {d:`${y}-${String(m[2]).padStart(2,'0')}-${String(m[1]).padStart(2,'0')}`,n:m[0].length,sansAn:!m[3]}}
+    m=sa(t).match(/^(\d{1,2})\s+([a-z]{3,5})\.?(?:\s+(\d{4}))?\b/);if(m&&MOIS[m[2]]){const y=m[3]?+m[3]:an||new Date().getFullYear();return {d:`${y}-${String(MOIS[m[2]]).padStart(2,'0')}-${String(m[1]).padStart(2,'0')}`,n:m[0].length,sansAn:!m[3]}}
+    return null};
+  // année de référence : la première date complète trouvée dans le document
+  let an=null;for(const l of lignes){const m=l.txt.match(/\b\d{1,2}[\/.]\d{1,2}[\/.](\d{4})\b/);if(m){an=+m[1];break}}
+  let col=null;const sections=[];let cur=null,titre='';
+  const montants=l=>l.items.filter(i=>RE_MT.test(i.s)&&(!col||i.x+i.w>col.min-40));
+  const sens=it=>{if(!col)return null;const r=it.x+it.w;
+    if(col.deb!=null&&col.cre!=null)return Math.abs(r-col.deb)<=Math.abs(r-col.cre)?-1:1;return null};
+  for(const l of lignes){
+    const t=l.txt,ts=sa(t);
+    // en-tête des colonnes
+    const iDeb=l.items.find(i=>/^(debit|debits|sortie|sorties|retrait|depenses?)\b/.test(sa(i.s))),iCre=l.items.find(i=>/^(credit|credits|entree|entrees|versement|recettes?)\b/.test(sa(i.s)));
+    if(iDeb&&iCre){col={deb:iDeb.x+iDeb.w,cre:iCre.x+iCre.w,min:Math.min(iDeb.x,iCre.x)};continue}
+    const iMt=l.items.find(i=>/^montant/.test(sa(i.s)));if(iMt&&/date/.test(ts)&&!col){col={mt:iMt.x+iMt.w,min:iMt.x};continue}
+    if(/(compte|livret|c\/c|n°|ldd|lep|pel|cel)/i.test(t)&&!lireDate(t,an)&&!/solde/i.test(ts)&&t.length<120)titre=t;
+    const mts=montants(l);
+    // lignes de solde
+    if(/\bsolde\b|\bnouveau solde\b|\bancien solde\b/.test(ts)&&mts.length&&!/report/.test(ts)){
+      const it=mts[mts.length-1];let v=Math.abs(num(it.s));const sg=/debiteur|negatif/.test(ts)?-1:/crediteur/.test(ts)?1:(sens(it)||(num(it.s)<0?-1:1));v*=sg;
+      const dm=t.match(/(\d{1,2}[\/.]\d{1,2}[\/.]\d{2,4})/);const dd=dm?lireDate(dm[1],an):null;
+      if(!cur||cur.fin!=null){cur={nom:titre,debut:v,dDebut:dd&&dd.d,ops:[],fin:null};sections.push(cur)}
+      else if(cur.ops.length){cur.fin=v;cur.dFin=dd&&dd.d}
+      else{cur.debut=v;cur.dDebut=dd&&dd.d}
+      continue}
+    if(/total des (mouvements|operations)|^total\b|report|a reporter/.test(ts))continue;
+    // la date peut être précédée d'un petit repère en marge : on part du premier élément qui est une date
+    let i0=l.items.findIndex((i,k)=>k<3&&lireDate(i.s,an));
+    if(i0>0){l.items=l.items.slice(i0);l.txt=l.items.map(i=>i.s).join(' ')}
+    const tt=l.txt,dt=lireDate(tt,an);
+    if(dt&&mts.length){
+      const it=mts[mts.length-1];let v=num(it.s);if(v==null)continue;
+      const s=sens(it);if(s!=null)v=Math.abs(v)*s;
+      // libellé : ce qui est entre la (les) date(s) et le montant
+      const avant=l.items.filter(i=>i.x<it.x&&!mts.includes(i)).map(i=>i.s).join(' ');void tt;
+      let lib=avant.slice(dt.n).trim();const dv=lireDate(lib,an);let dval=null;if(dv){dval=dv.d;lib=lib.slice(dv.n).trim()}
+      const libX=(l.items.find(i=>i.x>l.items[0].x+5&&!lireDate(i.s,an)&&!mts.includes(i))||l.items[0]).x;
+      if(!cur){cur={nom:titre,debut:null,ops:[],fin:null};sections.push(cur)}
+      if(cur.fin!=null){cur={nom:titre,debut:null,ops:[],fin:null};sections.push(cur)}
+      cur.ops.push({date:dt.d,dv:dval,lib,mt:Math.round(v*100)/100,libX,page:l.page,y:l.y});
+      continue}
+    // ligne de détail sous l'opération précédente
+    if(cur&&cur.ops.length&&!dt&&!mts.length){const o=cur.ops[cur.ops.length-1],x0=l.items[0].x;
+      if(o.page===l.page&&o.y-l.y<40&&x0>=o.libX-6&&x0<o.libX+260&&t.length<90&&o.lib.length<160)o.lib+=' '+t;}
+  }
+  // résultat au même format que les autres relevés ; soldes vérifiés
+  const res=[];
+  for(const s of sections.filter(s=>s.ops.length)){
+    const tot=Math.round(s.ops.reduce((a,o)=>a+o.mt,0)*100)/100;
+    const ok=s.debut!=null&&s.fin!=null&&Math.abs(Math.round((s.debut+tot)*100)/100-s.fin)<0.005;
+    const ecart=s.debut!=null&&s.fin!=null?Math.round((s.fin-s.debut-tot)*100)/100:null;
+    res.push({nom:(s.nom||file.name).slice(0,80)+(ok?' – ✓ soldes vérifiés':ecart!=null?` – ⚠️ écart de ${ecart.toFixed(2).replace('.',',')} € avec les soldes`:''),
+      lines:s.ops.map(o=>({date:o.date,dv:o.dv,lib:o.lib.replace(/\s+\d{1,2}[.\/]\d{1,2}(?:[.\/]\d{2,4})?(?=\s|$)/,' ').replace(/\s+/g,' ').trim(),mt:o.mt,solde:null,type:''})),
+      soldeFin:s.fin!=null?{date:s.dFin||s.ops[s.ops.length-1].date,solde:s.fin}:null,banque:null,pdf:{ok,ecart,debut:s.debut,fin:s.fin}});
+  }
+  // les parties vérifiées d'abord ; les autres (détail de carte, annexe…) sont signalées
+  for(const r of res)if(!r.pdf.ok&&r.pdf.ecart==null)r.nom+=' – non vérifié (détail ou annexe ?)';
+  res.sort((a,b)=>(b.pdf.ok-a.pdf.ok)||(b.lines.length-a.lines.length));
+  return res;
+}
+
 async function lireFichier(file){
   let sheets=[];
+  if(/\.pdf$/i.test(file.name)||file.type==='application/pdf')return lirePDF(file);
   if(/\.(ofx|qfx|qif)$/i.test(file.name)){
     const buf=await file.arrayBuffer();let text=new TextDecoder('utf-8').decode(buf);if(text.includes('\uFFFD'))text=new TextDecoder('windows-1252').decode(buf);
     return /\.qif$/i.test(file.name)?lireQIF(text,file.name):lireOFX(text,file.name);
@@ -863,8 +947,10 @@ function vImport(){
   if(!D.comptes.length){$('#view').innerHTML='<div class="empty"><b>Aucun compte</b>Crée d\'abord tes comptes dans « Comptes & réglages » (ou importe ton classeur Excel).</div>';return}
   $('#view').innerHTML=`<div class="box">
     <div style="margin:0 0 14px"><div class="muted" style="font-size:13px;margin-bottom:6px">Compte où importer le relevé :</div><div class="cpts" id="iCs">${D.comptes.map(c=>`<button type="button" class="cpt ${(IMP?.compte||D.comptes[0].id)===c.id?'on':''}" data-c="${c.id}">${esc(c.nom)}</button>`).join('')}</div><input type="hidden" id="iC" value="${IMP?.compte||D.comptes[0].id}"></div>
-    <div class="drop" id="iDrop">📥 Dépose ici le relevé téléchargé sur le site de ta banque<br><span style="font-size:13px">Excel, CSV ou OFX de ta banque : Crédit Mutuel, CIC, Banque Populaire, Caisse d'Épargne, BNP, Hello bank!, Société Générale, Crédit Agricole, La Banque Postale, LCL, Boursobank, Fortuneo…</span>
-      <input type="file" id="iFile" accept=".xlsx,.xls,.csv,.txt,.ofx,.qfx,.qif" hidden></div>
+    <div class="drop" id="iDrop">📥 Dépose ici le relevé téléchargé sur le site ou l'appli de ta banque<br><span style="font-size:13px">Excel, CSV, OFX ou <b>relevé PDF</b> de ta banque : Crédit Mutuel, CIC, Banque Populaire, Caisse d'Épargne, BNP, Hello bank!, Société Générale, Crédit Agricole, La Banque Postale, LCL, Boursobank, Fortuneo…</span>
+      <input type="file" id="iFile" accept=".xlsx,.xls,.csv,.txt,.ofx,.qfx,.qif,.pdf" hidden></div>
+    <div style="text-align:center;margin:10px 0 2px"><button class="btn pri" id="iDl">📥 Prendre dans Téléchargements</button>
+      <div class="muted" style="font-size:12.5px;margin-top:4px">Ouvre directement ton dossier Téléchargements : clique sur le relevé que tu viens de télécharger.</div></div>
     <div id="iRes"></div></div>
   <div class="box" style="margin-top:16px"><h3 style="margin:0 0 6px">🔍 Vérifier les soldes avec mes relevés de banque</h3>
     <p class="muted" style="margin:0 0 10px;font-size:13.5px">Choisis le dossier où tu ranges tes relevés téléchargés (Excel ou CSV avec une colonne Solde). Pour chaque jour, je compare le solde de la banque avec celui de l'appli et je te montre où un écart apparaît. Rien n'est modifié.</p>
@@ -878,8 +964,17 @@ function vImport(){
   $('#vDir').onclick=()=>$('#vDirIn').click();$('#vFic').onclick=()=>$('#vFicIn').click();
   $('#vDirIn').onchange=e=>{verifSoldes([...e.target.files]);e.target.value=''};
   $('#vFicIn').onchange=e=>{verifSoldes([...e.target.files]);e.target.value=''};
-  $('#iCs').onclick=e=>{const b=e.target.closest('[data-c]');if(!b)return;$('#iC').value=b.dataset.c;document.querySelectorAll('#iCs .cpt').forEach(x=>x.classList.toggle('on',x===b));if(IMP){IMP.compte=b.dataset.c;prepImport()}};
+  $('#iCs').onclick=e=>{const b=e.target.closest('[data-c]');if(!b)return;$('#iC').value=b.dataset.c;document.querySelectorAll('#iCs .cpt').forEach(x=>x.classList.toggle('on',x===b));if(IMP){IMP.compte=b.dataset.c;IMP.auto='';prepImport()}};
   const dr=$('#iDrop');dr.onclick=()=>$('#iFile').click();
+  $('#iDl').onclick=async()=>{
+    if(window.showOpenFilePicker){
+      try{const [h]=await window.showOpenFilePicker({startIn:'downloads',multiple:false,types:[{description:'Relevés bancaires (PDF, Excel, CSV, OFX)',accept:{'application/pdf':['.pdf'],'text/csv':['.csv','.txt'],'application/vnd.ms-excel':['.xls'],'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':['.xlsx'],'application/x-ofx':['.ofx','.qfx','.qif']}}]});
+        chargeReleve(await h.getFile())}
+      catch(e){if(e.name!=='AbortError')$('#iFile').click()}
+      return}
+    toast(navigator.brave?'Clique sur « Téléchargements » à gauche de la fenêtre (Brave ne sait pas l\'ouvrir directement)':'Clique sur « Téléchargements » à gauche de la fenêtre');
+    $('#iFile').click();
+  };
   $('#iFile').onchange=e=>{if(e.target.files[0])chargeReleve(e.target.files[0]);e.target.value=''};
   ['dragenter','dragover'].forEach(ev=>dr.addEventListener(ev,e=>{e.preventDefault();dr.classList.add('hot')}));
   ['dragleave','drop'].forEach(ev=>dr.addEventListener(ev,e=>{e.preventDefault();dr.classList.remove('hot')}));
@@ -976,7 +1071,12 @@ async function chargeReleve(file){
   if(!tabs.length){$('#iRes').innerHTML='<p class="neg">Je ne trouve pas de tableau d\'opérations (colonnes Date, Libellé, Débit/Crédit ou Montant) dans ce fichier.</p>';return}
   // compte deviné d'après le nom du fichier
   const c=$('#iC').value;
-  IMP={file:file.name,tabs,tab:0,compte:c,f:{q:'',etat:'',rub:'',an:'',mois:''}};prepImport();
+  IMP={file:file.name,tabs,tab:0,compte:c,f:{q:'',etat:'',rub:'',an:'',mois:''}};
+  IMP.sig=sigFichier(file.name,tabs[0]);
+  { const f=compteDuFichier(IMP.sig);
+    if(f&&f.id!==c){IMP.compte=f.id;IMP.auto=f.fort?`🔎 J'ai choisi <b>${esc(cNom(f.id))}</b> : ce fichier porte le numéro de compte ${esc(f.num)}, déjà importé dans ce compte.`:`🔎 J'ai choisi <b>${esc(cNom(f.id))}</b> : le nom de ce fichier ressemble à ceux déjà importés dans ce compte. Si ce n'est pas le bon, clique sur le bon compte en haut.`;majBoutonsComptes()}
+    else if(f&&f.id===c)IMP.auto=`✓ C'est bien le compte où ce genre de fichier a déjà été importé.`; }
+  prepImport();
 }
 function prepImport(){
   const lines=IMP.tabs[IMP.tab].lines.slice().sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0);
@@ -1025,7 +1125,34 @@ function impVisible(l){
 }
 const BANQUES={cm:'Crédit Mutuel / CIC',bp:'Banque Populaire / Caisse d\'Épargne',bnp:'BNP Paribas / Hello bank!',lbp:'La Banque Postale',sg:'Société Générale',bourso:'Boursobank'};
 function banqueDuCompte(c){const n=norm((c?.banque||'')+' '+(c?.nom||''));return /credit mutuel|\bcm\b|\bcic\b/.test(n)?'cm':/populaire|\bbp\b|bpce|caisse d.epargne/.test(n)?'bp':/bnp|hello ?bank/.test(n)?'bnp':/banque postale|\blbp\b/.test(n)?'lbp':/societe generale|\bsg\b/.test(n)?'sg':/bourso/.test(n)?'bourso':null}
+/* ---- mémoire « nom du fichier → compte » (sur cet appareil) ----
+   Le numéro de compte présent dans le nom du fichier (ou dans le titre d'un relevé PDF) est retenu
+   à chaque enregistrement : à l'import suivant, le bon compte est choisi tout seul, et un mauvais choix est bloqué. */
+const SIGK='mc-fichiers-comptes';
+function sigFichier(nom,t){
+  const b=String(nom||'').toLowerCase().replace(/\.[a-z0-9]+$/,'').replace(/\s*\(\d+\)$/,'');
+  const estDate=n=>/^(0[1-9]|[12]\d|3[01])(0[1-9]|1[0-2])(19|20)\d\d$/.test(n)||/^(19|20)\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(n);
+  const nums=[...b.matchAll(/\d{7,}/g)].map(m=>m[0]).filter(n=>!estDate(n));
+  if(t&&t.pdf){const m=String(t.nom||'').match(/n°\s*([\d ]{7,})/i);if(m)nums.push(m[1].replace(/\s/g,''))}
+  const motif=b.replace(/\d+/g,'#').replace(/[^a-z#]+/g,'_').replace(/^_+|_+$/g,'');
+  return {nums:[...new Set(nums.map(n=>n.replace(/^0+/,'')).filter(n=>n.length>=6))],motif:/[a-z]{3}/.test(motif)?motif:''};
+}
+function memFichiers(){try{return JSON.parse(LS.get(SIGK,'{}'))||{}}catch(e){return {}}}
+function compteDuFichier(sig){
+  const m=memFichiers(),ok=id=>id&&D.comptes.some(c=>c.id===id)?id:null;
+  for(const n of sig.nums){const id=ok((m.nums||{})[n]);if(id)return {id,fort:true,num:n}}
+  const id=sig.motif&&ok((m.motifs||{})[sig.motif]);return id?{id,fort:false}:null;
+}
+function retenirFichier(sig,compteId){
+  const m=memFichiers();m.nums=m.nums||{};m.motifs=m.motifs||{};
+  for(const n of sig.nums)m.nums[n]=compteId;
+  if(sig.motif){const old=m.motifs[sig.motif];m.motifs[sig.motif]=old&&old!==compteId?'?':compteId}   // même nom pour 2 comptes : on ne s'y fie plus
+  LS.set(SIGK,JSON.stringify(m));
+}
+function majBoutonsComptes(){if($('#iC'))$('#iC').value=IMP.compte;document.querySelectorAll('#iCs .cpt').forEach(x=>x.classList.toggle('on',x.dataset.c===IMP.compte))}
 function controleCompte(){ // le fichier correspond-il au compte choisi ?
+  { const f=IMP.sig&&compteDuFichier(IMP.sig);
+    if(f&&f.fort&&f.id!==IMP.compte)return {alerte:`Ce fichier porte le numéro de compte <b>${esc(f.num)}</b>, déjà importé dans <b>${esc(cNom(f.id))}</b> : ce n'est pas <b>${esc(cNom(IMP.compte))}</b>.`,vers:f.id,bloque:true}; }
   const t=IMP.tabs[IMP.tab],k=new Set(t.lines.map(l=>l.date+'|'+cents(l.mt))),sc={};
   for(const o of D.ops)if(k.has(o.date+'|'+cents(o.montant)))sc[o.compte]=(sc[o.compte]||0)+1;
   const ch=IMP.compte,mon=sc[ch]||0,best=Object.keys(sc).sort((a,b)=>sc[b]-sc[a])[0];
@@ -1046,9 +1173,11 @@ function renderImport0(){
   }
   const CC=IMP.cc=controleCompte();
   $('#iRes').innerHTML=`
-  ${CC.alerte?`<div class="box" style="margin:12px 0;border:2px solid var(--danger);background:color-mix(in srgb,var(--danger) 10%,var(--panel));box-shadow:none">⚠ <b>Attention, ce n'est peut-être pas le bon compte.</b><br>${CC.alerte}
-    ${CC.vers?`<br><button class="btn pri" id="iVers" style="margin-top:8px">Passer sur ${esc(cNom(CC.vers))}</button>`:''}</div>`:CC.ok?`<p class="muted" style="margin:10px 0 0;font-size:13px">${CC.ok}</p>`:''}
-  ${IMP.tabs.length>1?`<p>Feuille : <select class="f" id="iTab">${IMP.tabs.map((t,i)=>`<option value="${i}" ${i===IMP.tab?'selected':''}>${esc(t.nom)} (${t.lines.length} lignes)</option>`).join('')}</select></p>`:''}
+  ${IMP.auto&&!CC.alerte?`<p style="margin:10px 0 0;padding:8px 12px;border-radius:9px;background:var(--accent-soft);font-size:13.5px">${IMP.auto}</p>`:''}
+  ${CC.alerte?`<div class="box" style="margin:12px 0;border:2px solid var(--danger);background:color-mix(in srgb,var(--danger) 10%,var(--panel));box-shadow:none">⚠ <b>A priori, ce n'est pas le bon compte.</b><br>${CC.alerte}${CC.vers?`<br>Veux-tu que je passe sur <b>${esc(cNom(CC.vers))}</b> ?`:''}
+    ${CC.vers?`<br><button class="btn pri" id="iVers" style="margin-top:8px">✅ Oui, vas-y : passer sur ${esc(cNom(CC.vers))}</button>`:''}</div>`:CC.ok?`<p class="muted" style="margin:10px 0 0;font-size:13px">${CC.ok}</p>`:''}
+  ${(()=>{const pd=IMP.tabs[IMP.tab].pdf;if(!pd)return '';const e=v=>(v||0).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2});return pd.ok?`<p class="muted">📄 Relevé PDF lu : soldes vérifiés (${e(pd.debut)} € → ${e(pd.fin)} €), aucune opération oubliée.</p>`:pd.ecart!=null?`<p class="neg">⚠️ Relevé PDF : il manque ${e(Math.abs(pd.ecart))} € entre le solde de début et celui de fin. Vérifie les lignes avant d'enregistrer, ou utilise le fichier CSV de la banque.</p>`:`<p class="neg">⚠️ Cette partie du PDF n'a pas de soldes : je ne peux pas vérifier qu'il ne manque rien (c'est peut-être le détail d'une carte, déjà compté dans le relevé).</p>`})()}
+  ${IMP.tabs.length>1?`<p>${IMP.tabs[IMP.tab].pdf?'Partie du relevé':'Feuille'} : <select class="f" id="iTab">${IMP.tabs.map((t,i)=>`<option value="${i}" ${i===IMP.tab?'selected':''}>${esc(t.nom)} (${t.lines.length} lignes)</option>`).join('')}</select></p>`:''}
   <p style="margin:14px 0 8px"><b>${esc(IMP.file)}</b> · du ${fdate(L[0]?.date)} au ${fdate(L[L.length-1]?.date)} · <span class="badge b-ok">${nN} nouvelle(s)</span> <span class="badge b-grey">${nD-nAv} déjà enregistrée(s)</span> ${nAv?`<span class="badge b-grey">${nAv} avant le début du compte</span>`:''} ${nC?`<span class="badge b-warn">${nC} à classer</span>`:''} ${soldeMsg}</p>
   ${(()=>{const rubs=[...new Set(L.map(l=>rubOf(l.rub)?.nom).filter(Boolean))].sort();const ans=[...new Set(L.map(l=>l.date.slice(0,4)))].sort(),vis=L.filter(impVisible).length,filt=F.q||F.etat||F.rub||F.an||F.mois;
    return `<div class="filters" style="margin:0 0 8px;flex-wrap:wrap;gap:8px;align-items:center">
@@ -1087,7 +1216,7 @@ function renderImport0(){
     renderImport();
   });
   $('#iRes').querySelectorAll('.rubbtn[data-ib]').forEach(b=>b.onclick=()=>{const l=L[+b.dataset.ib];pickRub(b,l.rub,v=>setRub(l,v),l.mt)});
-  $('#iSave').onclick=()=>{if(IMP.cc?.alerte&&!confirm(`Ce fichier ne semble pas correspondre au compte ${cNom(IMP.compte)}.\n\nEnregistrer quand même dans ce compte ?`))return;enregistreImport()};
+  $('#iSave').onclick=()=>{if(IMP.cc?.bloque&&prompt(`⛔ Ce fichier appartient au compte ${cNom(IMP.cc.vers)} (d'après son numéro).\n\nPour l'enregistrer quand même dans ${cNom(IMP.compte)}, tape OUI :`)?.trim().toUpperCase()!=='OUI')return;if(!IMP.cc?.bloque&&IMP.cc?.alerte&&!confirm(`Ce fichier ne semble pas correspondre au compte ${cNom(IMP.compte)}.\n\nEnregistrer quand même dans ce compte ?`))return;enregistreImport()};
   if($('#iVers'))$('#iVers').onclick=()=>{IMP.compte=IMP.cc.vers;$('#iC').value=IMP.compte;document.querySelectorAll('#iCs .cpt').forEach(x=>x.classList.toggle('on',x.dataset.c===IMP.compte));prepImport()};
 }
 async function enregistreImport(){
@@ -1098,6 +1227,7 @@ async function enregistreImport(){
     for(const [,[m,r]] of motifs)if(!REG.some(x=>x.m===norm(m)))await addRegle(m,r);
     const rows=L.map(l=>({compte:IMP.compte,date:l.date,date_valeur:l.dv,libelle:l.lib,montant:l.mt,rubrique:rubOf(l.rub)?.nom||''}));
     const ins=await insertBatch('cpt_operations',rows);D.ops.push(...ins);index();
+    try{if(IMP.sig)retenirFichier(IMP.sig,IMP.compte)}catch(_){}
     const c=IMP.compte;IMP=null;toast(`${ins.length} opération(s) importée(s)`+(motifs.size?`, ${motifs.size} règle(s) ajoutée(s)`:''));
     go('ops',{compte:c,annee:'',mois:'',rub:'',q:''});
   }catch(e){toast('Erreur : '+e.message);$('#iSave').disabled=false;$('#iSave').textContent='Réessayer'}
