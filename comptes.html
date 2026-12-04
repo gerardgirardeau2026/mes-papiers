@@ -1151,6 +1151,7 @@ function retenirFichier(sig,compteId){
 }
 function majBoutonsComptes(){if($('#iC'))$('#iC').value=IMP.compte;document.querySelectorAll('#iCs .cpt').forEach(x=>x.classList.toggle('on',x.dataset.c===IMP.compte))}
 function controleCompte(){ // le fichier correspond-il au compte choisi ?
+  if(IMP.garder===IMP.compte)return {ok:`✓ Tu as confirmé que ce relevé va bien dans ${esc(cNom(IMP.compte))}.`};
   { const f=IMP.sig&&compteDuFichier(IMP.sig);
     if(f&&f.fort&&f.id!==IMP.compte)return {alerte:`Ce fichier porte le numéro de compte <b>${esc(f.num)}</b>, déjà importé dans <b>${esc(cNom(f.id))}</b> : ce n'est pas <b>${esc(cNom(IMP.compte))}</b>.`,vers:f.id,bloque:true}; }
   const t=IMP.tabs[IMP.tab],k=new Set(t.lines.map(l=>l.date+'|'+cents(l.mt))),sc={};
@@ -1175,7 +1176,8 @@ function renderImport0(){
   $('#iRes').innerHTML=`
   ${IMP.auto&&!CC.alerte?`<p style="margin:10px 0 0;padding:8px 12px;border-radius:9px;background:var(--accent-soft);font-size:13.5px">${IMP.auto}</p>`:''}
   ${CC.alerte?`<div class="box" style="margin:12px 0;border:2px solid var(--danger);background:color-mix(in srgb,var(--danger) 10%,var(--panel));box-shadow:none">⚠ <b>A priori, ce n'est pas le bon compte.</b><br>${CC.alerte}${CC.vers?`<br>Veux-tu que je passe sur <b>${esc(cNom(CC.vers))}</b> ?`:''}
-    ${CC.vers?`<br><button class="btn pri" id="iVers" style="margin-top:8px">✅ Oui, vas-y : passer sur ${esc(cNom(CC.vers))}</button>`:''}</div>`:CC.ok?`<p class="muted" style="margin:10px 0 0;font-size:13px">${CC.ok}</p>`:''}
+    ${CC.vers?`<br><button class="btn pri" id="iVers" style="margin-top:8px">✅ Oui, vas-y : passer sur ${esc(cNom(CC.vers))}</button>`:''}
+    <br><button class="btn" id="iGarder" style="margin-top:8px">Non, c'est bien ${esc(cNom(IMP.compte))} (autre compte de la même banque)</button> <button class="btn" id="iAnnul" style="margin-top:8px">↩ Annuler cet import</button></div>`:CC.ok?`<p class="muted" style="margin:10px 0 0;font-size:13px">${CC.ok}</p>`:''}
   ${(()=>{const pd=IMP.tabs[IMP.tab].pdf;if(!pd)return '';const e=v=>(v||0).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2});return pd.ok?`<p class="muted">📄 Relevé PDF lu : soldes vérifiés (${e(pd.debut)} € → ${e(pd.fin)} €), aucune opération oubliée.</p>`:pd.ecart!=null?`<p class="neg">⚠️ Relevé PDF : il manque ${e(Math.abs(pd.ecart))} € entre le solde de début et celui de fin. Vérifie les lignes avant d'enregistrer, ou utilise le fichier CSV de la banque.</p>`:`<p class="neg">⚠️ Cette partie du PDF n'a pas de soldes : je ne peux pas vérifier qu'il ne manque rien (c'est peut-être le détail d'une carte, déjà compté dans le relevé).</p>`})()}
   ${IMP.tabs.length>1?`<p>${IMP.tabs[IMP.tab].pdf?'Partie du relevé':'Feuille'} : <select class="f" id="iTab">${IMP.tabs.map((t,i)=>`<option value="${i}" ${i===IMP.tab?'selected':''}>${esc(t.nom)} (${t.lines.length} lignes)</option>`).join('')}</select></p>`:''}
   <p style="margin:14px 0 8px"><b>${esc(IMP.file)}</b> · du ${fdate(L[0]?.date)} au ${fdate(L[L.length-1]?.date)} · <span class="badge b-ok">${nN} nouvelle(s)</span> <span class="badge b-grey">${nD-nAv} déjà enregistrée(s)</span> ${nAv?`<span class="badge b-grey">${nAv} avant le début du compte</span>`:''} ${nC?`<span class="badge b-warn">${nC} à classer</span>`:''} ${soldeMsg}</p>
@@ -1217,6 +1219,8 @@ function renderImport0(){
   });
   $('#iRes').querySelectorAll('.rubbtn[data-ib]').forEach(b=>b.onclick=()=>{const l=L[+b.dataset.ib];pickRub(b,l.rub,v=>setRub(l,v),l.mt)});
   $('#iSave').onclick=()=>{if(IMP.cc?.bloque&&prompt(`⛔ Ce fichier appartient au compte ${cNom(IMP.cc.vers)} (d'après son numéro).\n\nPour l'enregistrer quand même dans ${cNom(IMP.compte)}, tape OUI :`)?.trim().toUpperCase()!=='OUI')return;if(!IMP.cc?.bloque&&IMP.cc?.alerte&&!confirm(`Ce fichier ne semble pas correspondre au compte ${cNom(IMP.compte)}.\n\nEnregistrer quand même dans ce compte ?`))return;enregistreImport()};
+  if($('#iGarder'))$('#iGarder').onclick=()=>{IMP.garder=IMP.compte;IMP.auto='';prepImport()};
+  if($('#iAnnul'))$('#iAnnul').onclick=()=>{IMP=null;vImport();toast('Import annulé : rien n\'a été enregistré')};
   if($('#iVers'))$('#iVers').onclick=()=>{IMP.compte=IMP.cc.vers;$('#iC').value=IMP.compte;document.querySelectorAll('#iCs .cpt').forEach(x=>x.classList.toggle('on',x.dataset.c===IMP.compte));prepImport()};
 }
 async function enregistreImport(){
