@@ -211,6 +211,7 @@ table.imp tr.done-deja td{opacity:.55}
       <button id="bRacc">📱 Raccourci sur le téléphone</button>
       <button id="bLock" style="display:none">🔒 Verrouiller</button>
       <button id="bImp" class="pc-only">📁 Importer un dossier</button>
+      <button id="bCopiePc" class="pc-only" title="Recopie tes papiers, lisibles, dans un dossier de ton ordinateur (D:\GGI\MESPAPIERS)">🖥️ Copier sur ce PC</button>
       <button id="bExport">💾 Sauvegarder tout (fichier)</button>
       <button id="bImport">📂 Restaurer une sauvegarde</button>
       <button id="bCsv">📊 Exporter la liste (Excel)</button>
@@ -385,13 +386,13 @@ table.imp tr.done-deja td{opacity:.55}
 </style>
 <div class="ov" id="ovRacc">
   <div class="modal" style="width:min(520px,100%)">
-    <div class="mh"><h3>📱 Raccourci sur le téléphone</h3><button class="x" data-close>×</button></div>
+    <div class="mh"><h3 id="raccT">📱 Raccourci sur le téléphone</h3><button class="x" data-close>×</button></div>
     <div class="mb">
       <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><img src="icone-papiers-192.png" alt="" width="64" height="64" style="border-radius:15px;box-shadow:0 2px 6px rgba(0,0,0,.2)">
-      <p style="flex:1;min-width:200px;margin:0">Mets l'icône <b>papiers à la coccinelle</b> sur l'écran d'accueil : Mes Papiers s'ouvrira comme une vraie application, en plein écran.</p></div>
+      <p style="flex:1;min-width:200px;margin:0" id="raccTxt">Mets l'icône <b>papiers à la coccinelle</b> sur l'écran d'accueil : Mes Papiers s'ouvrira comme une vraie application, en plein écran.</p></div>
       <p id="raccAide" style="display:none;margin:14px 0 0;padding:10px 12px;border-radius:8px;background:var(--accent-soft)"></p>
     </div>
-    <div class="mf"><button class="btn" data-close>Fermer</button><button class="btn pri" id="raccGo">➕ Ajouter le raccourci</button></div>
+    <div class="mf"><button class="btn" data-close>Fermer</button><button class="btn" id="raccUrl" style="display:none">⬇️ Télécharger un raccourci</button><button class="btn pri" id="raccGo">➕ Ajouter le raccourci</button></div>
   </div>
 </div>
 <div class="ov" id="ovCtc">
@@ -797,6 +798,15 @@ addEventListener('beforeinstallprompt',e=>{e.preventDefault();PWA_EVT=e});
 addEventListener('appinstalled',()=>{PWA_EVT=null;hide('#ovRacc');toast('✅ Raccourci ajouté sur l\'écran d\'accueil')});
 if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol))navigator.serviceWorker.register('sw.js').catch(()=>{});
 if(matchMedia('(display-mode: standalone)').matches||navigator.standalone===true)$('#bRacc').style.display='none';
+const RACC_PC=!(/android|iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1));
+if(RACC_PC){$('#bRacc').textContent='🖥️ Raccourci sur le bureau';$('#raccT').textContent='🖥️ Raccourci sur le bureau';
+  $('#raccTxt').innerHTML="Mets l'icône <b>papiers à la coccinelle</b> sur le bureau : Mes Papiers s'ouvrira d'un double-clic, dans sa propre fenêtre, comme un vrai logiciel.";
+  $('#raccGo').textContent="➕ Mettre l'icône sur le bureau";$('#raccUrl').style.display=''}
+$('#raccUrl').onclick=()=>{
+  const url=location.href.split('#')[0].split('?')[0],ico=new URL('icone-papiers.ico',url).href;
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([`[InternetShortcut]\r\nURL=${url}\r\nIconFile=${ico}\r\nIconIndex=0\r\n`],{type:'application/octet-stream'}));a.download='Mes Papiers.url';document.body.appendChild(a);a.click();a.remove();
+  const h=$('#raccAide');h.style.display='block';h.innerHTML='<b>Raccourci téléchargé.</b> Ouvre ton dossier <b>Téléchargements</b> et fais glisser <b>Mes Papiers</b> sur le bureau. Un double-clic ouvrira Mes Papiers dans ton navigateur.';
+};
 $('#bRacc').onclick=()=>{$('#raccAide').style.display='none';show('#ovRacc')};
 $('#raccGo').onclick=async()=>{
   if(PWA_EVT){const e=PWA_EVT;PWA_EVT=null;e.prompt();try{const r=await e.userChoice;if(r.outcome!=='accepted')toast('Raccourci non ajouté')}catch(x){}return}
@@ -806,7 +816,7 @@ $('#raccGo').onclick=async()=>{
     ?'<b>Sur iPhone / iPad :</b> touche le bouton <b>Partager</b> (le carré avec une flèche vers le haut, en bas de l\'écran dans Safari), fais défiler et choisis <b>« Sur l\'écran d\'accueil »</b>, puis <b>Ajouter</b>.'
     :/android/i.test(ua)
       ?'<b>Sur Android :</b> ouvre le menu <b>⋮</b> du navigateur (en haut à droite), puis <b>« Ajouter à l\'écran d\'accueil »</b> (ou <b>« Installer l\'application »</b>), puis <b>Installer</b>.'
-      :'<b>Sur l\'ordinateur :</b> ouvre plutôt cette page sur ton téléphone et touche ce bouton là-bas.';
+      :'<b>Sur l\'ordinateur :</b> le navigateur ne propose pas l\'installation directe ici (déjà installée, ou navigateur qui ne le permet pas). Ouvre le menu <b>⋮</b> → <b>Caster, enregistrer et partager</b> → <b>Installer la page en tant qu\'application</b> (Chrome / Edge / Brave), ou utilise le bouton <b>⬇️ Télécharger un raccourci</b>.';
 };
 
 /* ---------- gérer les catégories ---------- */
@@ -1198,6 +1208,69 @@ $('#bExport').onclick=async()=>{
   download(new Blob([JSON.stringify({app:'mes-papiers',version:1,date:new Date().toISOString(),docs:out})],{type:'application/json'}),`mes-papiers-sauvegarde-${today()}.json`);
   localStorage.setItem('mp-last-backup',today());
 };
+/* ---------- copie lisible sur le PC (D:\GGI\MESPAPIERS), comme la copie-pc de Mes Papiers ---------- */
+const CPC={db:null,run:false};
+function cpcDb(){return CPC.db||(CPC.db=new Promise((ok,ko)=>{const r=indexedDB.open('cc-copie-pc',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>ok(r.result);r.onerror=()=>ko(r.error)}))}
+async function cpcGet(k){const db=await cpcDb();return new Promise(ok=>{const q=db.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>ok(q.result);q.onerror=()=>ok(null)})}
+async function cpcSet(k,v){const db=await cpcDb();return new Promise(ok=>{const t=db.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=()=>ok();t.onerror=()=>ok()})}
+const cpcNom=(x,n=80)=>(String(x||'').replace(/[<>:"/\\|?*\x00-\x1f]/g,' ').replace(/\s+/g,' ').trim().replace(/^[ .]+|[ .]+$/g,'').slice(0,n).replace(/[ .]+$/,''))||'Sans titre';
+async function cpcDir(root,parts,create){let d=root;for(const p of parts)d=await d.getDirectoryHandle(p,{create});return d}
+async function cpcExiste(root,chemin){try{const p=chemin.split('/');await (await cpcDir(root,p.slice(0,-1),false)).getFileHandle(p.at(-1));return true}catch(e){return false}}
+async function cpcEcrire(root,chemin,blob){const p=chemin.split('/');const f=await (await cpcDir(root,p.slice(0,-1),true)).getFileHandle(p.at(-1),{create:true});const w=await f.createWritable();await w.write(blob);await w.close()}
+async function cpcLire(root,chemin){const p=chemin.split('/');return (await (await cpcDir(root,p.slice(0,-1),false)).getFileHandle(p.at(-1))).getFile()}
+async function cpcOter(root,chemin,corbeille){   // vers _Corbeille (jamais effacé pour de bon)
+  try{const p=chemin.split('/');const dir=await cpcDir(root,p.slice(0,-1),false);
+    if(corbeille){const f=await (await dir.getFileHandle(p.at(-1))).getFile();let n=p.at(-1),k=2;while(await cpcExiste(root,'_Corbeille/'+n))n=p.at(-1).replace(/(\.[^.]*)?$/,m=>` (${k++})${m}`);await cpcEcrire(root,'_Corbeille/'+n,f)}
+    await dir.removeEntry(p.at(-1))}catch(e){}}
+function cpcCible(d,f,i,n){
+  const date=d.date||'',an=/^\d{4}/.test(date)?date.slice(0,4):'Sans date';
+  const parts=[];if(d.dossier&&d.dossier!=='perso')parts.push(cpcNom(dosNom(d.dossier)));
+  parts.push(cpcNom((CAT[d.categorie]||{}).nom||d.categorie||'Divers'),an);
+  const ext=((f.nom||'').match(/\.[A-Za-z0-9]{1,5}$/)||[''])[0].toLowerCase()||(/pdf/.test(f.type||'')?'.pdf':'.jpg');
+  return parts.concat(cpcNom((date?date+' - ':'')+(d.titre||''))+(n>1?` (${i+1})`:'')+ext).join('/');
+}
+async function cpcRacine(demander){
+  let h=await cpcGet('dossier');
+  if(h){let p=await h.queryPermission({mode:'readwrite'});if(p!=='granted'&&demander)p=await h.requestPermission({mode:'readwrite'});if(p==='granted')return h;if(!demander)return null}
+  if(!demander)return null;
+  if(!await new Promise(ok=>{const d=document.createElement('div');d.style.cssText='position:fixed;inset:0;background:#0007;z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
+    d.innerHTML=`<div style="background:#fff;border-radius:14px;max-width:440px;padding:22px;font-size:15px;line-height:1.5"><h3 style="margin:0 0 10px">🖥️ Copier mes papiers sur ce PC</h3>
+    <p>Tes papiers vont être recopiés <b>en clair</b>, rangés par catégorie et par année, dans un dossier de ton ordinateur.</p>
+    <p>Dans la fenêtre qui va s'ouvrir :</p><ol style="margin:0 0 10px;padding-left:20px"><li>va dans <b>Ce PC</b>, puis <b>D:</b> &gt; <b>GGI</b> &gt; <b>MESPAPIERS</b> (sur un PC sans disque D:, crée <b>C:\\Coccinelle</b> avec « Nouveau dossier ») ;</li><li>ouvre-le, puis clique sur <b>Sélectionner un dossier</b> et accepte « Modifier les fichiers ».</li></ol>
+    <div style="display:flex;gap:8px;justify-content:flex-end"><button id="cpN" style="padding:8px 14px;border-radius:8px;border:1px solid #ccc;background:#fff">Annuler</button><button id="cpO" style="padding:8px 14px;border-radius:8px;border:0;background:#2557c7;color:#fff;font-weight:600">Choisir le dossier</button></div></div>`;
+    document.body.appendChild(d);d.querySelector('#cpN').onclick=()=>{d.remove();ok(false)};d.querySelector('#cpO').onclick=()=>{d.remove();ok(true)}}))return null;
+  h=await window.showDirectoryPicker({id:'coccinelle',mode:'readwrite',startIn:'desktop'});
+  await cpcSet('dossier',h);return h;
+}
+async function copiePc(demander){
+  if(CPC.run||!server())return;
+  if(!('showDirectoryPicker' in window)){if(demander)alert(navigator.brave?'Brave bloque l\'écriture dans un dossier du PC.\n\nPour l\'autoriser : tape brave://flags/#file-system-access-api dans la barre d\'adresse, choisis « Enabled », puis relance Brave.\n\nTu peux aussi ouvrir Mes Papiers dans Chrome ou Edge.':'Ton navigateur ne permet pas d\'écrire dans un dossier du PC. Ouvre Mes Papiers dans Chrome ou Edge pour cette copie.');return}
+  let root;try{root=await cpcRacine(demander)}catch(e){if(demander&&e.name!=='AbortError')toast('Dossier refusé : '+e.message);return}
+  if(!root)return;
+  CPC.run=true;let nv=0,mj=0,sp=0;
+  try{
+    let idx={docs:{}};try{idx=JSON.parse(await (await cpcLire(root,'.coccinelle-index.json')).text())}catch(e){}
+    const vus=new Set();
+    for(const d of DOCS){
+      vus.add(d.id);const fs=d.fichiers||[],old=idx.docs[d.id];
+      const cibles=fs.map((f,i)=>cpcCible(d,f,i,fs.length));
+      if(old&&old.modifie===d.modifie&&JSON.stringify(old.fichiers.map(x=>x.chemin))===JSON.stringify(cibles)&&(await Promise.all(cibles.map(c=>cpcExiste(root,c)))).every(Boolean))continue;
+      for(const o of old?old.fichiers:[])if(!cibles.includes(o.chemin))await cpcOter(root,o.chemin,false);
+      for(let i=0;i<fs.length;i++)await cpcEcrire(root,cibles[i],await getBlob(d,fs[i]));
+      idx.docs[d.id]={modifie:d.modifie,fichiers:cibles.map((chemin,i)=>({id:fs[i].id,chemin}))};
+      old?mj++:nv++;
+      if((nv+mj)%10===0)await cpcEcrire(root,'.coccinelle-index.json',new Blob([JSON.stringify(idx)]));
+    }
+    for(const [id,o] of Object.entries(idx.docs))if(!vus.has(id)){for(const f of o.fichiers)await cpcOter(root,f.chemin,true);delete idx.docs[id];sp++}
+    await cpcEcrire(root,'.coccinelle-index.json',new Blob([JSON.stringify(idx)]));
+    localStorage.setItem('cc-copie-pc',new Date().toISOString());
+    if(demander||nv||mj||sp)toast(`🖥️ Copie sur le PC : ${nv} nouveau(x), ${mj} modifié(s), ${sp} à la corbeille · ${Object.keys(idx.docs).length} document(s)`);
+  }catch(e){if(demander)toast('Copie sur le PC interrompue : '+e.message);else console.warn('copie PC',e)}
+  finally{CPC.run=false}
+}
+$('#bCopiePc').onclick=()=>copiePc(true);
+setInterval(()=>copiePc(false),10*60*1000);   // ensuite, toute seule toutes les 10 minutes tant que l'appli est ouverte
+setTimeout(()=>copiePc(false),20000);
 $('#bImport').onclick=()=>$('#fImport').click();
 $('#fImport').onchange=async e=>{
   const file=e.target.files[0];e.target.value='';if(!file)return;
