@@ -62,6 +62,11 @@ table.recap td:last-child,table.recap th:last-child{border-right:0}
 table.recap td:first-child,table.recap th:first-child{border-right:2px solid var(--sep)}
 table.recap td:first-child,table.recap th:first-child{position:sticky;left:0;background:var(--panel);z-index:2;white-space:nowrap}
 table.recap th:first-child{background:var(--th-bg);z-index:3}
+table.recap.c1fix td:first-child,table.recap.c1fix th:first-child{width:var(--c1);min-width:var(--c1);max-width:var(--c1);overflow:hidden;text-overflow:ellipsis}
+table.recap th:first-child{position:sticky}
+.c1h{position:absolute;top:0;right:-4px;width:9px;height:100%;cursor:col-resize;z-index:4;touch-action:none}
+.c1h::after{content:"";position:absolute;top:20%;bottom:20%;left:3px;width:3px;border-radius:2px;background:var(--th-fg);opacity:.25}
+.c1h:hover::after,.c1h.on::after{opacity:.8}
 table.recap tr.tot td{font-weight:700;background:var(--tot)}
 table.recap tr.sec td{background:var(--th-bg);color:var(--th-fg);letter-spacing:.04em;font-weight:700;font-size:12px;text-transform:uppercase}
 table.recap tr.sec td:last-child{border-right:0}
@@ -1826,6 +1831,30 @@ async function start(){
   if(!sbUser){render();return}
   if(CRYPTO_OK&&!pinSet())await openLock('set');
   await start();
+})();
+
+/* ---- 1re colonne des tableaux récap : largeur réglable (glisser le bord, double-clic = auto) ---- */
+(function(){
+  const K='mc-recap-c1';
+  const lire=()=>{try{return +localStorage.getItem(K)||0}catch(e){return 0}};
+  function appliquer(t){const w=lire();if(w){t.style.setProperty('--c1',w+'px');t.classList.add('c1fix')}else{t.style.removeProperty('--c1');t.classList.remove('c1fix')}}
+  function equiper(){document.querySelectorAll('table.recap').forEach(t=>{
+    appliquer(t);
+    const th=t.querySelector('thead th:first-child')||t.querySelector('tr>*:first-child');
+    if(th&&!th.querySelector('.c1h')){const h=document.createElement('span');h.className='c1h';h.title='Glisser pour élargir ou réduire la colonne · double-clic : largeur automatique';th.appendChild(h)}
+    t.querySelectorAll('tr>td:first-child').forEach(td=>{if(!td.title&&td.textContent.trim())td.title=td.textContent.trim()});
+  })}
+  document.addEventListener('pointerdown',e=>{
+    const h=e.target.closest&&e.target.closest('.c1h');if(!h)return;
+    e.preventDefault();const t=h.closest('table'),th=h.parentElement,x0=e.clientX,w0=th.getBoundingClientRect().width;
+    h.classList.add('on');try{h.setPointerCapture(e.pointerId)}catch(_){}
+    const mv=ev=>{const w=Math.max(60,Math.min(700,Math.round(w0+ev.clientX-x0)));try{localStorage.setItem(K,w)}catch(_){}document.querySelectorAll('table.recap').forEach(appliquer)};
+    const up=()=>{h.classList.remove('on');removeEventListener('pointermove',mv);removeEventListener('pointerup',up)};
+    addEventListener('pointermove',mv);addEventListener('pointerup',up);
+  });
+  document.addEventListener('dblclick',e=>{if(e.target.closest&&e.target.closest('.c1h')){try{localStorage.removeItem(K)}catch(_){}document.querySelectorAll('table.recap').forEach(appliquer)}});
+  new MutationObserver(()=>equiper()).observe(document.body,{childList:true,subtree:true});
+  equiper();
 })();
 </script>
 </body>
