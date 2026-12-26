@@ -215,7 +215,7 @@ table.imp tr.done-deja td{opacity:.55}
       <button id="bCopiePc" class="pc-only" title="Recopie tes papiers, lisibles, dans un dossier de ton ordinateur (D:\GGI\MESPAPIERS)">🖥️ Copier sur ce PC</button>
       <button id="bExport">💾 Sauvegarder tout (fichier)</button>
       <button id="bImport">📂 Restaurer une sauvegarde</button>
-      <div id="ver" style="text-align:center;font-size:11.5px;color:var(--muted)" title="Numéro de version de l'appli : il change à chaque mise à jour">Version v4 · 24/12/2026</div>
+      <div id="ver" style="text-align:center;font-size:11.5px;color:var(--muted)" title="Numéro de version de l'appli : il change à chaque mise à jour">Version v3 · 26/12/2026</div>
       <button id="bCsv">📊 Exporter la liste (Excel)</button>
       <input type="file" id="fImport" accept=".json,application/json" hidden>
       <small>Tes papiers sont rangés dans ton cloud Supabase et recopiés sur ton PC (D:\GGI\MESPAPIERS).</small>
@@ -243,6 +243,7 @@ table.imp tr.done-deja td{opacity:.55}
     <div class="mb">
       <form class="form" id="form" autocomplete="off">
         <div class="auto" id="autoInfo"></div>
+        <div id="dblInfo" class="full" style="display:none"></div>
         <label class="full">Intitulé *<input name="titre" required placeholder="ex. Facture électricité janvier"></label>
         <label>Catégorie<select name="categorie" id="selCat"></select></label>
         <label id="lblDos" style="display:none">Dossier<select name="dossier" id="selDos"></select></label>
@@ -655,7 +656,7 @@ $('#selCat').innerHTML=CATS.map(c=>`<option value="${c.id}">${esc(c.nom)}</optio
 function openForm(doc,files,canvas){
   editing=doc||null;
   const f=$('#form');f.reset();
-  autoRun++;$('#autoInfo').className='auto';
+  autoRun++;$('#autoInfo').className='auto';$('#dblInfo').style.display='none';
   f.querySelectorAll('input,select,textarea').forEach(el=>{delete el.dataset.touched;el.classList.remove('filled')});
   $('#formTitle').textContent=doc?'Modifier le document':'Nouveau document';
   pending=doc?(doc.fichiers||[]).slice():[];
@@ -676,6 +677,7 @@ function addFiles(list){
     pending.push({id:uid(),nom:file.name,type:file.type||'application/octet-stream',taille:file.size,blob:file});
   }
   if(list.length)setTimeout(()=>fvShow(pending.length-list.length),0);
+  if(list.length)setTimeout(avertirDoublon,0);
   const f=$('#form');
   if(!f.titre.value && pending.length) f.titre.value=pending[0].nom.replace(/\.[^.]+$/,'').replace(/[_-]+/g,' ');
   renderFiles();
@@ -731,11 +733,63 @@ $('#bSave').onclick=async()=>{
     tags:f.tags.value.split(',').map(t=>t.trim()).filter(Boolean), fichiers:pending, _sync:''
   };
   d.dossier=(f.dossier&&f.dossier.value)||editing?.dossier||CURD;d.dossierNom=dosNom(d.dossier);
+  {const dbl=await chercherDoublons(d,!editing);if(dbl.length){const r=await demanderDoublon(dbl);if(r==='voir'){hide('#ovForm');fvClose&&fvClose();openDet(dbl[0].doc.id);return}if(r!=='oui')return}}
   try{await dbPut(d)}catch(err){toast('Erreur d\'enregistrement : '+err.message);return}
   const i=DOCS.findIndex(x=>x.id===d.id); if(i>=0) DOCS[i]=d; else DOCS.push(d);
   hide('#ovForm');render();toast(editing?'Document modifié':'Document enregistré');syncSoon();
   if(detId===d.id) openDet(d.id);
 };
+
+
+/* ---------- doublons : ce fichier, ou cette facture, est-il déjà enregistré ? ---------- */
+async function empreinte(blob){try{const b=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer());return [...new Uint8Array(b)].slice(0,16).map(x=>x.toString(16).padStart(2,'0')).join('')}catch(e){return ''}}
+const nDbl=s=>String(s??'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
+const cents=v=>v===''||v==null||isNaN(+v)?null:Math.round(+v*100);
+async function chercherDoublons(d,facture){
+  const res=[],autres=DOCS.filter(x=>x.id!==d.id&&!x.supprime&&!String(x.id).startsWith('__'));
+  const neufs=(d.fichiers||[]).filter(p=>p.blob);let tele=0;
+  for(const p of neufs){if(!p.h)p.h=await empreinte(p.blob);
+    for(const x of autres){if(res.some(r=>r.doc===x))continue;
+      for(const f of x.fichiers||[]){
+        let meme=false;
+        if(f.h&&p.h)meme=f.h===p.h;
+        else if(f.taille===p.taille){
+          if(f.blob){if(!f.h)f.h=await empreinte(f.blob);meme=f.h===p.h}
+          else if(String(f.nom).toLowerCase()===String(p.nom).toLowerCase())meme=true;
+          else if(tele<6){tele++;try{meme=(await empreinte(await getBlob(x,f)))===p.h}catch(e){}}
+        }
+        if(meme){res.push({doc:x,pourquoi:'même fichier : « '+p.nom+' »'});break}
+      }
+    }
+  }
+  if(facture){const o=nDbl(d.organisme),m=cents(d.montant),ref=nDbl(d.reference);
+    if(o)for(const x of autres){if(res.some(r=>r.doc===x)||nDbl(x.organisme)!==o)continue;
+      if(ref&&ref.length>=3&&nDbl(x.reference)===ref)res.push({doc:x,pourquoi:'même fournisseur et même référence « '+d.reference+' »'});
+      else if(m!=null&&m!==0&&cents(x.montant)===m&&d.date&&x.date===d.date)res.push({doc:x,pourquoi:'même fournisseur, même date et même montant'});
+    }
+  }
+  return res;
+}
+function ligneDbl(r){const x=r.doc;return `<b>${esc(x.titre)}</b>${x.date?' · '+fdate(x.date):''}${cents(x.montant)!=null?' · '+eur(+x.montant):''} <span class="muted">(${esc(r.pourquoi)})</span>`}
+let dblRun=0;
+async function avertirDoublon(){
+  const el=$('#dblInfo');if(!el||!$('#ovForm').classList.contains('on'))return;const run=++dblRun,f=$('#form');
+  const l=await chercherDoublons({id:editing?.id,fichiers:pending,organisme:f.organisme.value,montant:f.montant.value,date:f.date.value,reference:f.reference.value},!editing);
+  if(run!==dblRun)return;
+  if(!l.length){el.style.display='none';return}
+  el.style.cssText='display:block;background:#fdecea;border:1px solid #f1b7b0;color:#7a1f16;border-radius:8px;padding:9px 12px;font-size:13.5px';
+  el.innerHTML='⚠️ <b>Attention, déjà enregistré ?</b><br>'+l.slice(0,3).map(r=>`${ligneDbl(r)} <a href="#" data-dblvoir="${esc(r.doc.id)}">voir</a>`).join('<br>');
+}
+document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('[data-dblvoir]');if(!a)return;e.preventDefault();openDet(a.dataset.dblvoir)});
+['organisme','montant','date','reference'].forEach(k=>{const el=$('#form')[k];if(el)el.addEventListener('change',avertirDoublon)});
+function demanderDoublon(l){return new Promise(ok=>{
+  const ov=document.createElement('div');ov.className='ov on';ov.style.zIndex=90;
+  ov.innerHTML=`<div class="modal" style="width:min(560px,100%)"><div class="mh"><h3>⚠️ Ce document est peut-être déjà enregistré</h3></div>
+  <div class="mb"><p style="margin-top:0">Tu as déjà :</p><ul style="padding-left:20px;line-height:1.5">${l.slice(0,5).map(r=>`<li>${ligneDbl(r)}</li>`).join('')}</ul>
+  <p class="muted" style="margin-bottom:0">Pour éviter de compter la même facture deux fois, vérifie avant d'enregistrer.</p></div>
+  <div class="mf" style="flex-wrap:wrap"><button class="btn" data-r="voir">Voir celui déjà enregistré</button><button class="btn" data-r="non">Revenir à la fiche</button><button class="btn pri" data-r="oui">Enregistrer quand même</button></div></div>`;
+  ov.onclick=e=>{const b=e.target.closest('[data-r]');if(!b)return;ov.remove();ok(b.dataset.r)};
+  document.body.appendChild(ov)})}
 
 /* ---------- détail ---------- */
 function openDet(id){
@@ -1000,7 +1054,7 @@ function exporterContacts(l){
 }
 
 /* ---------- 🔑 coffre à mots de passe ---------- */
-const VK={key:null,timer:null};let MDPC=null,mdpId=null,mdpEstNote=false;const VUS=new Set();
+const VK={key:null,timer:null};let MDPC=null,mdpId=null;const VUS=new Set();
 const b64e=u=>{let s='';u.forEach(c=>s+=String.fromCharCode(c));return btoa(s)};
 const b64d=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 async function cleCoffre(mdp,sel){const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(mdp),'PBKDF2',false,['deriveKey']);
@@ -1018,7 +1072,7 @@ async function chargerMdp(){
   const out=[];for(const it of (lsGet('mdp').items||[]).filter(x=>!x.supprime)){try{out.push({id:it.id,modifie:it.modifie,...await vDec(it.ct)})}catch(e){}}
   MDPC=out.sort((a,b)=>(a.site||'').localeCompare(b.site||'','fr',{sensitivity:'base'}));
 }
-const MS={tri:'az',filtre:'tous',vue:'mdp'};
+const MS={tri:'az',filtre:'tous'};
 const SOUS=new Set(['www','www2','m','mobile','account','accounts','compte','comptes','login','signin','sign-in','auth','sso','secure','id','my','mon','moncompte','mon-compte','espace-client','espaceclient','client','clients','app','web','portail','connexion','identification','abonnes','particuliers','mail','webmail','fr','en']);
 const DEUX=new Set(['gouv','co','com','org','asso','net','gov','ac','edu']);
 function nomCourt(m){
@@ -1061,11 +1115,9 @@ function renderMdp(){
         const L2=lsGet('mdp');L2.sel=sel;L2.selModifie=nowIso();L2.verif=await vEnc({ok:'coccinelle'},key);L2.dirty=true;lsSet('mdp',L2);VK.key=key;await chargerMdp();syncSoon();toast('✅ Coffre créé');render()};
     }else{
       $('#view').innerHTML=`<div class="box vault"><div style="font-size:44px">🔒</div><h2>Coffre verrouillé</h2><p class="muted">Tape ton mot de passe maître pour voir tes mots de passe.</p>
-       <form id="vF"><span style="display:flex;gap:6px"><input type="password" id="vM" placeholder="Mot de passe maître" autocomplete="current-password" style="flex:1"><button type="button" class="btn" id="vVoir" title="Afficher / masquer">👁</button></span><p id="vCaps" class="muted" style="display:none;color:#b45309;font-size:12.5px;margin:6px 0 0">⇪ Attention : Verr. Maj (majuscules) activée</p><button class="btn pri" style="width:100%;margin-top:12px">🔓 Ouvrir le coffre</button></form>
+       <form id="vF"><input type="password" id="vM" placeholder="Mot de passe maître" autocomplete="current-password"><button class="btn pri" style="width:100%;margin-top:12px">🔓 Ouvrir le coffre</button></form>
        <p class="muted" style="font-size:12.5px;margin-top:14px">Il se reverrouille tout seul après 10 minutes sans activité.</p></div>`;
       setTimeout(()=>$('#vM')&&$('#vM').focus(),50);
-      $('#vVoir').onclick=()=>{const i=$('#vM');i.type=i.type==='password'?'text':'password';$('#vVoir').textContent=i.type==='text'?'🙈':'👁';i.focus()};
-      {const chkCaps=e=>{try{$('#vCaps').style.display=(e.getModifierState&&e.getModifierState('CapsLock'))?'block':'none'}catch(_){}} ;$('#vM').addEventListener('keydown',chkCaps);$('#vM').addEventListener('keyup',chkCaps);}
       $('#vF').onsubmit=async e=>{e.preventDefault();const m=$('#vM').value;if(!m)return;const btn=$('#vF button');btn.disabled=true;btn.textContent='Ouverture…';
         try{const key=await cleCoffre(m,lsGet('mdp').sel);await vDec(lsGet('mdp').verif,key);VK.key=key;await chargerMdp();render()}
         catch(x){btn.disabled=false;btn.textContent='🔓 Ouvrir le coffre';toast('❌ Mot de passe maître incorrect');$('#vM').select()}};
@@ -1076,9 +1128,7 @@ function renderMdp(){
   renderNav();
   const q=(st.q||'').toLowerCase();
   const compte={};MDPC.forEach(m=>{if(m.mdp)compte[m.mdp]=(compte[m.mdp]||0)+1});
-  const estNoteItem=m=>m.type==='note';const nMdp=MDPC.filter(m=>!estNoteItem(m)).length,nNote=MDPC.filter(estNoteItem).length;
-  const BASE=MDPC.filter(m=>MS.vue==='notes'?estNoteItem(m):!estNoteItem(m));
-  let l=BASE.filter(m=>!q||[m.site,m.url,m.login,m.note].join(' ').toLowerCase().includes(q));
+  let l=MDPC.filter(m=>!q||[m.site,m.url,m.login,m.note].join(' ').toLowerCase().includes(q));
   if(MS.filtre==='faibles')l=l.filter(m=>m.mdp&&estFaible(m.mdp));
   if(MS.filtre==='reutil')l=l.filter(m=>m.mdp&&compte[m.mdp]>1);
   if(MS.filtre==='vides')l=l.filter(m=>!m.mdp);
@@ -1089,33 +1139,30 @@ function renderMdp(){
   const nF=MDPC.filter(m=>m.mdp&&estFaible(m.mdp)).length,nR=MDPC.filter(m=>m.mdp&&compte[m.mdp]>1).length;
   const lettres=[...new Set(l.map(m=>initiale(m._n)))];
   $('#view').innerHTML=`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px">
-    <button class="btn${MS.vue==='mdp'?' pri':''}" id="vueMdp">🔑 Mots de passe (${nMdp})</button><button class="btn${MS.vue==='notes'?' pri':''}" id="vueNotes">🗒️ Notes (${nNote})</button>
-    <button class="btn pri" id="mNew">${MS.vue==='notes'?'＋ Ajouter une note':'＋ Ajouter'}</button>
+    <button class="btn pri" id="mNew">＋ Ajouter</button>
     <label class="btn" style="cursor:pointer">📥 Importer du navigateur<input type="file" id="mCsv" accept=".csv,text/csv" hidden></label>
     <a class="btn" style="text-decoration:none;color:inherit" href="https://app.ruedujour.fr/extension.html" target="_blank" rel="noopener" title="L'extension qui remplit tes mots de passe sur les sites (Brave, Chrome, Edge)">🐞 Installer l'extension</a>
     ${SERVICE_V?'':'<button class="btn" id="mChg">🔁 Changer le mot de passe maître</button><button class="btn" id="mLock">🔒 Verrouiller</button>'}
     </div>
     <div class="box" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:10px 12px;margin-bottom:10px">
-      <input id="mQ" type="search" placeholder="${MS.vue==='notes'?'🔍 Chercher dans une note…':'🔍 Tape le nom d&#39;un site (amazon, impots, banque…)'}" value="${esc(st.q||'')}" autocomplete="off" style="flex:1;min-width:220px;font-size:16px;padding:10px 12px;border:2px solid var(--accent,#2f6b5a);border-radius:10px">
+      <input id="mQ" type="search" placeholder="🔍 Tape le nom d'un site (amazon, impots, banque…)" value="${esc(st.q||'')}" autocomplete="off" style="flex:1;min-width:220px;font-size:16px;padding:10px 12px;border:2px solid var(--accent,#2f6b5a);border-radius:10px">
       <select id="mTri" style="padding:9px;border:1px solid var(--line);border-radius:8px"><option value="az">Tri : A → Z</option><option value="za">Tri : Z → A</option><option value="recent">Tri : derniers modifiés</option></select>
-      <select id="mFil" style="padding:9px;border:1px solid var(--line);border-radius:8px"><option value="tous">Tous (${MS.vue==='notes'?nNote:nMdp})</option><option value="faibles">⚠️ Faibles (${nF})</option><option value="reutil">♻️ Utilisés plusieurs fois (${nR})</option><option value="vides">Sans mot de passe</option></select>
+      <select id="mFil" style="padding:9px;border:1px solid var(--line);border-radius:8px"><option value="tous">Tous (${MDPC.length})</option><option value="faibles">⚠️ Faibles (${nF})</option><option value="reutil">♻️ Utilisés plusieurs fois (${nR})</option><option value="vides">Sans mot de passe</option></select>
       <span class="muted" id="mNb" style="margin-left:auto">${l.length} résultat${l.length>1?'s':''}</span>
       ${MS.tri!=='recent'&&lettres.length>6?`<div class="lettres" style="flex-basis:100%;display:flex;flex-wrap:wrap;gap:3px">${lettres.map(x=>`<button data-l="${x}" style="min-width:30px;padding:4px 6px;border:1px solid var(--line);background:#fff;border-radius:6px;cursor:pointer;font-weight:600">${x}</button>`).join('')}</div>`:''}
     </div>`+
    (l.length?`<div class="box" style="padding:6px 12px"><table class="mdp"><tbody>${l.map(m=>`<tr data-m="${m.id}">
-     <td class="site" data-a="edit" data-init="${initiale(m._n)}">${esc(m._n)}${m.mdp&&estFaible(m.mdp)?' <span title="Mot de passe faible" style="font-size:12px">⚠️</span>':''}${m.mdp&&compte[m.mdp]>1?' <span title="Ce mot de passe sert sur plusieurs sites" style="font-size:12px">♻️</span>':''}<small>${m.type==='note'?esc((m.note||'').replace(/\n/g,' ').slice(0,70)):esc(m.url||(m.site!==m._n?m.site:''))}</small></td>
+     <td class="site" data-a="edit" data-init="${initiale(m._n)}">${esc(m._n)}${m.mdp&&estFaible(m.mdp)?' <span title="Mot de passe faible" style="font-size:12px">⚠️</span>':''}${m.mdp&&compte[m.mdp]>1?' <span title="Ce mot de passe sert sur plusieurs sites" style="font-size:12px">♻️</span>':''}<small>${esc(m.url||(m.site!==m._n?m.site:''))}</small></td>
      <td class="lg cache-tel" title="${esc(m.login||'')}">${esc(m.login||'')}</td>
      <td style="white-space:nowrap">${m.login?'<button data-a="cl" title="Copier l\'identifiant">👤 📋</button>':''}</td>
      <td class="pw cache-tel">${VUS.has(m.id)?esc(m.mdp||''):(m.mdp?'••••••••':'')}</td>
      <td style="white-space:nowrap;text-align:right">${m.mdp?`<button data-a="voir" title="Afficher / masquer">${VUS.has(m.id)?'🙈':'👁'}</button> <button data-a="cp" title="Copier le mot de passe">🔑 📋</button>`:''} ${m.url?`<button data-a="go" title="Ouvrir le site">↗</button>`:''} <button data-a="edit" title="Modifier">✏️</button></td></tr>`).join('')}</tbody></table></div>`
-     :`<div class="empty"><b>${q?'Aucun résultat':(MS.vue==='notes'?'Aucune note enregistrée':'Ton coffre est vide')}</b>${q?'':'Clique sur « ＋ Ajouter », ou récupère d\'un coup les mots de passe enregistrés dans ton navigateur avec « 📥 Importer du navigateur ».'}</div>`)+
+     :`<div class="empty"><b>${q?'Aucun résultat':'Ton coffre est vide'}</b>${q?'':'Clique sur « ＋ Ajouter », ou récupère d\'un coup les mots de passe enregistrés dans ton navigateur avec « 📥 Importer du navigateur ».'}</div>`)+
    `<p class="muted" style="font-size:12.5px;margin-top:12px">🔐 Tes mots de passe sont chiffrés avant d'être enregistrés en ligne.${SERVICE_V?'':' Il se reverrouille tout seul après 10 minutes sans activité.'} Astuce : « 🎲 Générer » invente un mot de passe solide, différent pour chaque site.</p>`;
-  $('#mNew').onclick=()=>ouvrirMdp(null,MS.vue==='notes');
+  $('#mNew').onclick=()=>ouvrirMdp(null);
   $('#mTri').value=MS.tri;$('#mFil').value=MS.filtre;
   $('#mTri').onchange=e=>{MS.tri=e.target.value;render()};
   $('#mFil').onchange=e=>{MS.filtre=e.target.value;render()};
-  if($('#vueMdp'))$('#vueMdp').onclick=()=>{MS.vue='mdp';MS.filtre='tous';render()};
-  if($('#vueNotes'))$('#vueNotes').onclick=()=>{MS.vue='notes';MS.filtre='tous';render()};
   $('#mQ').oninput=e=>{const v=e.target.value,pos=e.target.selectionStart;st.q=v;$('#q').value=v;render();const i=$('#mQ');i.focus();try{i.setSelectionRange(pos,pos)}catch(x){}};
   if(document.activeElement===document.body&&!matchMedia('(max-width:760px)').matches)$('#mQ').focus();
   $('#view').querySelectorAll('.lettres button').forEach(b=>b.onclick=()=>{const t=$('#view').querySelector(`td[data-init="${b.dataset.l}"]`);if(t){defilerVers(t.parentNode);t.parentNode.style.background='#fff7d6';setTimeout(()=>t.parentNode.style.background='',1500)}});
@@ -1132,10 +1179,9 @@ function renderMdp(){
     if(a==='go')window.open(lienSite(m.url),'_blank','noopener');
   });
 }
-function ouvrirMdp(id,estNote){
+function ouvrirMdp(id){
   const m=id?MDPC.find(x=>x.id===id):null;mdpId=m?m.id:null;
-  mdpEstNote=m?(m.type==='note'):!!estNote;
-  $('#mTitre').textContent=m?((mdpEstNote?'🗒️ ':'🔑 ')+(m.site||(mdpEstNote?'Note':'Mot de passe'))):(mdpEstNote?'🗒️ Nouvelle note':'🔑 Nouveau mot de passe');
+  $('#mTitre').textContent=m?'🔑 '+(m.site||'Mot de passe'):'🔑 Nouveau mot de passe';
   $('#mSite').value=m?m.site||'':'';$('#mUrl').value=m?m.url||'':'';$('#mLogin').value=m?m.login||'':'';$('#mPass').value=m?m.mdp||'':'';$('#mNote').value=m?m.note||'':'';
   $('#mPass').type='password';$('#mVoir').textContent='👁';$('#mForce').textContent=forceMdp($('#mPass').value);
   $('#mSuppr').style.display=m?'':'none';show('#ovMdp');setTimeout(()=>$('#mSite').focus(),50);
@@ -1144,7 +1190,7 @@ $('#mVoir').onclick=()=>{const i=$('#mPass');i.type=i.type==='password'?'text':'
 $('#mGen').onclick=()=>{$('#mPass').value=genMdp();$('#mPass').type='text';$('#mVoir').textContent='🙈';$('#mForce').textContent=forceMdp($('#mPass').value)};
 $('#mPass').oninput=()=>$('#mForce').textContent=forceMdp($('#mPass').value);
 $('#mSave').onclick=async()=>{
-  const o={site:$('#mSite').value.trim(),url:$('#mUrl').value.trim(),login:$('#mLogin').value.trim(),mdp:$('#mPass').value,note:$('#mNote').value.trim(),...(mdpEstNote?{type:'note'}:{})};
+  const o={site:$('#mSite').value.trim(),url:$('#mUrl').value.trim(),login:$('#mLogin').value.trim(),mdp:$('#mPass').value,note:$('#mNote').value.trim()};
   if(!o.site){toast('Indique le site ou le service');$('#mSite').focus();return}
   if(!SERVICE_V&&!VK.key){toast('Coffre verrouillé');return}
   majListe('mdp',{id:mdpId||'m'+uid(),modifie:nowIso(),ct:await vEnc(o)});await chargerMdp();hide('#ovMdp');toast('✅ Enregistré dans le coffre');render();
@@ -1496,6 +1542,7 @@ async function autoFill(files,canvas){
   set('echeance',r.echeance,'échéance');set('reference',r.reference,'référence');
   if(done.length){info.className='auto on';info.innerHTML='✨ J\'ai rempli : <b>'+done.join(', ')+'</b>. Vérifie avant d\'enregistrer.'}
   else{info.className='auto on err';info.textContent='Je n\'ai rien reconnu dans ce document. Remplis la fiche à la main.'}
+  avertirDoublon();
 }
 
 /* ---------- import d'un dossier ---------- */
@@ -1754,7 +1801,7 @@ async function sync(){
         chk(await store().upload(fpath(d,f),await f.blob.arrayBuffer(),{upsert:true,contentType:f.type||'application/octet-stream'}),'envoi fichier');
         f.up=true;
       }
-      const meta={...d,fichiers:(d.fichiers||[]).map(f=>({id:f.id,nom:f.nom,type:f.type,taille:f.taille}))};
+      const meta={...d,fichiers:(d.fichiers||[]).map(f=>({id:f.id,nom:f.nom,type:f.type,taille:f.taille,...(f.h?{h:f.h}:{})}))};
       delete meta._sync;delete meta._vuPc;delete meta._remote;
       chk(await sb.from('docs').upsert({id:d.id,user_id:uid,data:meta,modifie:d.modifie||new Date().toISOString(),supprime:false}),'envoi fiche');
       const {data:l}=await store().list(`${uid}/${d.id}`);
