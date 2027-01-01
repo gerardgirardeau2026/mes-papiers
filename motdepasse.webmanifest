@@ -1,0 +1,15 @@
+{
+  "id": "motdepasse",
+  "name": "Coccinelle Mot de passe",
+  "short_name": "Mot de passe",
+  "start_url": "./?vue=mdp",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1f4a3f",
+  "theme_color": "#2f6b5a",
+  "lang": "fr",
+  "icons": [
+    {"src": "icone-mdp-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "icone-mdp-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}
+  ]
+}

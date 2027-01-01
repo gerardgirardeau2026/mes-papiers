@@ -11,6 +11,11 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Papiers">
 <title>Mes Papiers</title>
+<script>/* Coccinelle Mot de passe : la même appli, ouverte directement sur le coffre, avec son icône à elle */
+var MDP_APP=/[?&]vue=mdp(&|$)/.test(location.search);
+if(MDP_APP){document.querySelector('link[rel=manifest]').href='motdepasse.webmanifest';document.querySelector('link[rel=icon]').href='icone-mdp-192.png';
+  document.querySelector('link[rel=apple-touch-icon]').href='icone-mdp-180.png';document.querySelector('meta[name=apple-mobile-web-app-title]').content='Mot de passe';document.title='Coccinelle Mot de passe'}
+</script>
 <style>
 :root{
   --bg:#f5f3ee;--panel:#fff;--ink:#1f2328;--muted:#6b6f76;--line:#e3dfd5;
@@ -215,7 +220,7 @@ table.imp tr.done-deja td{opacity:.55}
       <button id="bCopiePc" class="pc-only" title="Recopie tes papiers, lisibles, dans un dossier de ton ordinateur (D:\GGI\MESPAPIERS)">🖥️ Copier sur ce PC</button>
       <button id="bExport">💾 Sauvegarder tout (fichier)</button>
       <button id="bImport">📂 Restaurer une sauvegarde</button>
-      <div id="ver" style="text-align:center;font-size:11.5px;color:var(--muted)" title="Numéro de version de l'appli : il change à chaque mise à jour">Version v3 · 26/12/2026</div>
+      <div id="ver" style="text-align:center;font-size:11.5px;color:var(--muted)" title="Numéro de version de l'appli : il change à chaque mise à jour">Version v4 · 01/01/2027</div>
       <button id="bCsv">📊 Exporter la liste (Excel)</button>
       <input type="file" id="fImport" accept=".json,application/json" hidden>
       <small>Tes papiers sont rangés dans ton cloud Supabase et recopiés sur ton PC (D:\GGI\MESPAPIERS).</small>
@@ -534,7 +539,7 @@ let DOCS=[];
 let CURD=(()=>{try{return localStorage.getItem('mp-dossier')||'perso'}catch(e){return 'perso'}})(),DOSL=[];
 const DD=()=>DOCS.filter(d=>(d.dossier||'perso')===CURD);
 const dosNom=id=>(DOSL.find(x=>x.id===id)||{}).nom||(id==='perso'?'Perso':id);
-const st={view:'dash',q:'',annee:'',sort:'date',dir:-1};
+const st={view:MDP_APP?'mdp':'dash',q:'',annee:'',sort:'date',dir:-1};
 let editing=null, pending=[], detId=null, urls=[];
 
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('on'),2200)}
@@ -859,11 +864,18 @@ if(RACC_PC){$('#bRacc').textContent='🖥️ Raccourci sur le bureau';$('#raccT'
   $('#raccTxt').innerHTML="Mets l'icône <b>papiers à la coccinelle</b> sur le bureau : Mes Papiers s'ouvrira d'un double-clic, dans sa propre fenêtre, comme un vrai logiciel.";
   $('#raccGo').textContent="➕ Mettre l'icône sur le bureau";$('#raccUrl').style.display=''}
 $('#raccUrl').onclick=()=>{
-  const url=location.href.split('#')[0].split('?')[0],ico=new URL('icone-papiers.ico',url).href;
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([`[InternetShortcut]\r\nURL=${url}\r\nIconFile=${ico}\r\nIconIndex=0\r\n`],{type:'application/octet-stream'}));a.download='Mes Papiers.url';document.body.appendChild(a);a.click();a.remove();
+  const url=location.href.split('#')[0].split('?')[0]+(MDP_APP?'?vue=mdp':''),ico=new URL(MDP_APP?'icone-mdp.ico':'icone-papiers.ico',url).href;
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([`[InternetShortcut]\r\nURL=${url}\r\nIconFile=${ico}\r\nIconIndex=0\r\n`],{type:'application/octet-stream'}));a.download=MDP_APP?'Coccinelle Mot de passe.url':'Mes Papiers.url';document.body.appendChild(a);a.click();a.remove();
   const h=$('#raccAide');h.style.display='block';h.innerHTML='<b>Raccourci téléchargé.</b> Ouvre ton dossier <b>Téléchargements</b> et fais glisser <b>Mes Papiers</b> sur le bureau. Un double-clic ouvrira Mes Papiers dans ton navigateur.';
 };
 $('#bRacc').onclick=()=>{$('#raccAide').style.display='none';show('#ovRacc')};
+if(MDP_APP){$('#raccT').textContent=RACC_PC?'🖥️ Raccourci Coccinelle Mot de passe':'📲 Raccourci Coccinelle Mot de passe';
+  $('#raccTxt').innerHTML="Mets l'icône <b>coccinelle-serrure</b> "+(RACC_PC?'sur le bureau':"sur l'écran d'accueil")+" : elle ouvre <b>directement tes mots de passe</b>.";
+  $('#raccGo').textContent=RACC_PC?"➕ Mettre l'icône sur le bureau":"➕ Ajouter l'icône"}
+document.addEventListener('click',e=>{if(!e.target.closest||!e.target.closest('#mRacc'))return;
+  if(!MDP_APP){location.href=location.pathname+'?vue=mdp&racc=1';return}
+  $('#bRacc').click()});
+if(MDP_APP&&/[?&]racc=1/.test(location.search)){history.replaceState(null,'',location.pathname+'?vue=mdp');setTimeout(()=>$('#bRacc').click(),800)}
 $('#raccGo').onclick=async()=>{
   if(PWA_EVT){const e=PWA_EVT;PWA_EVT=null;e.prompt();try{const r=await e.userChoice;if(r.outcome!=='accepted')toast('Raccourci non ajouté')}catch(x){}return}
   const ua=navigator.userAgent,ios=/iphone|ipad|ipod/i.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
@@ -1141,6 +1153,7 @@ function renderMdp(){
   $('#view').innerHTML=`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px">
     <button class="btn pri" id="mNew">＋ Ajouter</button>
     <label class="btn" style="cursor:pointer">📥 Importer du navigateur<input type="file" id="mCsv" accept=".csv,text/csv" hidden></label>
+    <button class="btn" id="mRacc" title="Une icône Coccinelle Mot de passe sur le téléphone ou le bureau, qui ouvre directement le coffre">📲 Raccourci Mot de passe</button>
     <a class="btn" style="text-decoration:none;color:inherit" href="https://app.ruedujour.fr/extension.html" target="_blank" rel="noopener" title="L'extension qui remplit tes mots de passe sur les sites (Brave, Chrome, Edge)">🐞 Installer l'extension</a>
     ${SERVICE_V?'':'<button class="btn" id="mChg">🔁 Changer le mot de passe maître</button><button class="btn" id="mLock">🔒 Verrouiller</button>'}
     </div>
