@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Mes applis Coccinelle</title>
+<link rel="manifest" href="applis.webmanifest">
+<link rel="icon" type="image/png" href="icone-applis-192.png">
+<link rel="apple-touch-icon" href="icone-applis-180.png">
+<meta name="theme-color" content="#2f6b5a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Coccinelle">
+<style>
+:root{--vert:#2f6b5a;--vert-f:#1f4a3f;--fond:#f5f3ee;--encre:#1f2328;--gris:#6b6f76}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--fond);color:var(--encre);
+  padding:max(18px,env(safe-area-inset-top)) 16px 28px;display:flex;justify-content:center}
+main{width:100%;max-width:560px}
+h1{font-size:22px;margin:4px 0 18px;color:var(--vert-f)}
+.grille{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+@media (min-width:520px){.grille{grid-template-columns:repeat(4,1fr)}}
+a.app{display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 6px 14px;border-radius:18px;background:#fff;
+  text-decoration:none;color:var(--encre);font-weight:600;font-size:14px;text-align:center;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+a.app:active{transform:scale(.97)}
+a.app:focus-visible,button:focus-visible{outline:3px solid var(--vert);outline-offset:3px}
+.ic{width:72px;height:72px;display:flex;align-items:center;justify-content:center;font-size:44px}
+.ic img{width:100%;height:100%;object-fit:contain}
+.bas{margin-top:22px;text-align:center}
+#bInst{border:0;border-radius:14px;padding:14px 18px;background:var(--vert);color:#fff;font:inherit;font-weight:700;font-size:16px;cursor:pointer}
+#aide{display:none;margin-top:12px;background:#fff;border-radius:12px;padding:12px 14px;font-size:15px;text-align:left}
+.ver{margin-top:16px;color:var(--gris);font-size:12px;text-align:center}
+</style>
+</head>
+<body>
+<main>
+  <h1>Mes applis Coccinelle</h1>
+  <div class="grille" id="grille"></div>
+  <div class="bas"><button id="bInst">📲 Mettre cette page sur l'écran d'accueil</button><div id="aide" role="status"></div></div>
+  <div class="ver">Version v1 · 01/01/2027</div>
+</main>
+<script>
+/* Pour ajouter une appli : une ligne de plus ici. ic = icônes essayées dans l'ordre, puis l'emoji si aucune ne se charge. */
+const APPS=[
+  {nom:'Mot de passe', url:'./?vue=mdp', ic:['icone-mdp-192.png'], e:'🔑'},
+  {nom:'Mes Papiers', url:'./', ic:['icone-papiers-192.png'], e:'📄'},
+  {nom:'Mes Comptes', url:'comptes.html', ic:['icone-comptes-192.png'], e:'💶'},
+  {nom:'Courses', url:'https://coccinelle-courses.pages.dev/', ic:['https://coccinelle-courses.pages.dev/icone-courses-192.png'], e:'🛒'},
+  {nom:'Carte de visite', url:'https://carte.parkia.fr/moi.html', ic:['icone-carte-192.png'], e:'🪪'},
+  {nom:'Banque boutique', url:'https://www.ruedujour.fr/banque/', ic:['https://www.ruedujour.fr/banque/icone-180.png','https://www.ruedujour.fr/banque/icone-32.png'], e:'🏦'},
+  {nom:'Invitation', url:'https://app.ruedujour.fr/invitation.html', ic:['https://app.ruedujour.fr/icone-invitation-192.png'], e:'✉️'},
+  {nom:'Coccinelle Resto', url:'https://www.ruedujour.fr/resto/', ic:['https://www.ruedujour.fr/resto/icone-resto-192.png','https://www.ruedujour.fr/resto/icone-192.png','https://www.ruedujour.fr/resto/icone-180.png'], e:'🍽️'}
+];
+const g=document.getElementById('grille');
+for(const a of APPS){
+  const el=document.createElement('a');el.className='app';el.href=a.url;el.target='_blank';el.rel='noopener';
+  const ic=document.createElement('span');ic.className='ic';
+  const essaie=i=>{if(i>=a.ic.length){ic.textContent=a.e;return}const im=new Image();im.alt='';im.onload=()=>{ic.textContent='';ic.appendChild(im)};im.onerror=()=>essaie(i+1);im.src=a.ic[i]};
+  ic.textContent=a.e;essaie(0);
+  el.appendChild(ic);el.appendChild(document.createTextNode(a.nom));g.appendChild(el);
+}
+/* raccourci de cette page */
+let EVT=null;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();EVT=e});
+addEventListener('appinstalled',()=>{document.getElementById('bInst').style.display='none'});
+if(matchMedia('(display-mode: standalone)').matches||navigator.standalone===true)document.getElementById('bInst').style.display='none';
+document.getElementById('bInst').onclick=()=>{
+  if(EVT){const e=EVT;EVT=null;e.prompt();return}
+  const ua=navigator.userAgent,ios=/iphone|ipad|ipod/i.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1),h=document.getElementById('aide');
+  h.style.display='block';
+  h.innerHTML=ios?'Dans <b>Safari</b> : touche <b>Partager</b> (le carré avec la flèche), puis <b>« Sur l\'écran d\'accueil »</b>, puis <b>Ajouter</b>.'
+    :/android/i.test(ua)?'Touche les <b>trois points ⋮</b> du navigateur, puis <b>« Ajouter à l\'écran d\'accueil »</b> (ou <b>« Installer l\'application »</b>), puis <b>Ajouter</b>.'
+    :'Sur l\'ordinateur : menu <b>⋮</b> du navigateur → <b>Caster, enregistrer et partager</b> → <b>Installer la page en tant qu\'application</b>.';
+};
+if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol))navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{
+  "id": "applis",
+  "name": "Mes applis Coccinelle",
+  "short_name": "Coccinelle",
+  "start_url": "applis.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f3ee",
+  "theme_color": "#2f6b5a",
+  "lang": "fr",
+  "icons": [
+    {"src": "icone-applis-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "icone-applis-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}
+  ]
+}
