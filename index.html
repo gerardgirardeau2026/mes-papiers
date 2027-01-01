@@ -220,7 +220,7 @@ table.imp tr.done-deja td{opacity:.55}
       <button id="bCopiePc" class="pc-only" title="Recopie tes papiers, lisibles, dans un dossier de ton ordinateur (D:\GGI\MESPAPIERS)">🖥️ Copier sur ce PC</button>
       <button id="bExport">💾 Sauvegarder tout (fichier)</button>
       <button id="bImport">📂 Restaurer une sauvegarde</button>
-      <div id="ver" style="text-align:center;font-size:11.5px;color:var(--muted)" title="Numéro de version de l'appli : il change à chaque mise à jour">Version v4 · 01/01/2027</div>
+      <div id="ver" style="text-align:center;font-size:11.5px;color:var(--muted)" title="Numéro de version de l'appli : il change à chaque mise à jour">Version v5 · 01/01/2027</div>
       <button id="bCsv">📊 Exporter la liste (Excel)</button>
       <input type="file" id="fImport" accept=".json,application/json" hidden>
       <small>Tes papiers sont rangés dans ton cloud Supabase et recopiés sur ton PC (D:\GGI\MESPAPIERS).</small>
@@ -2027,6 +2027,21 @@ $('#dosSel').onchange=e=>{CURD=e.target.value;try{localStorage.setItem('mp-dossi
   syncStatus();sync();
   const lb=localStorage.getItem('mp-last-backup');
   if(DOCS.length>5&&(!lb||daysTo(lb)<-30)) setTimeout(()=>toast('Pense à faire une sauvegarde (bouton 💾 à gauche)'),1200);
+})();
+
+/* ---- 👁 voir ce qu'on tape dans les cases « mot de passe » (coffre, mot de passe maître…) ---- */
+(function(){
+  function equiper(root){(root||document).querySelectorAll('input[type=password]:not([data-oeil]),input[data-oeil=t]:not([data-oeil-ok])').forEach(i=>{
+    if(i.dataset.oeilOk)return;i.dataset.oeil='t';i.dataset.oeilOk='1';
+    const w=document.createElement('span');w.style.cssText='position:relative;display:block;'+(i.style.flex?'flex:'+i.style.flex:'');
+    i.parentNode.insertBefore(w,i);w.appendChild(i);i.style.paddingRight='46px';i.style.width=i.style.width||'100%';
+    const b=document.createElement('button');b.type='button';b.textContent='👁';b.title='Voir / cacher ce que je tape';b.setAttribute('aria-label','Voir ou cacher le mot de passe');
+    b.style.cssText='position:absolute;right:4px;top:50%;transform:translateY(-50%);border:0;background:transparent;font-size:20px;line-height:1;padding:8px;cursor:pointer;margin:0;width:auto';
+    b.onmousedown=e=>e.preventDefault();
+    b.onclick=()=>{const v=i.type==='password';i.type=v?'text':'password';b.textContent=v?'🙈':'👁';i.focus()};
+    w.appendChild(b);
+  })}
+  new MutationObserver(()=>equiper()).observe(document.body,{childList:true,subtree:true});equiper();
 })();
 </script>
 </body>
