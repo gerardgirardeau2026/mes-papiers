@@ -38,7 +38,7 @@ a.app:focus-visible,button:focus-visible{outline:3px solid var(--vert);outline-o
   <h1>Mes applis Coccinelle</h1>
   <div class="grille" id="grille"></div>
   <div class="bas"><button id="bInst">📲 Mettre cette page sur l'écran d'accueil</button><div id="aide" role="status"></div></div>
-  <div class="ver">Version v1 · 01/01/2027</div>
+  <div class="ver">Version v2 · 02/01/2027</div>
 </main>
 <script>
 /* Pour ajouter une appli : une ligne de plus ici. ic = icônes essayées dans l'ordre, puis l'emoji si aucune ne se charge. */
@@ -65,13 +65,15 @@ let EVT=null;
 addEventListener('beforeinstallprompt',e=>{e.preventDefault();EVT=e});
 addEventListener('appinstalled',()=>{document.getElementById('bInst').style.display='none'});
 if(matchMedia('(display-mode: standalone)').matches||navigator.standalone===true)document.getElementById('bInst').style.display='none';
+const MOBILE=/android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+document.getElementById('bInst').textContent=MOBILE?"📲 Mettre une icône sur l'écran du téléphone":"🖥️ Mettre une icône sur le bureau de l'ordinateur";
 document.getElementById('bInst').onclick=()=>{
   if(EVT){const e=EVT;EVT=null;e.prompt();return}
   const ua=navigator.userAgent,ios=/iphone|ipad|ipod/i.test(ua)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1),h=document.getElementById('aide');
   h.style.display='block';
   h.innerHTML=ios?'Dans <b>Safari</b> : touche <b>Partager</b> (le carré avec la flèche), puis <b>« Sur l\'écran d\'accueil »</b>, puis <b>Ajouter</b>.'
     :/android/i.test(ua)?'Touche les <b>trois points ⋮</b> du navigateur, puis <b>« Ajouter à l\'écran d\'accueil »</b> (ou <b>« Installer l\'application »</b>), puis <b>Ajouter</b>.'
-    :'Sur l\'ordinateur : menu <b>⋮</b> du navigateur → <b>Caster, enregistrer et partager</b> → <b>Installer la page en tant qu\'application</b>.';
+    :'Sur l\'ordinateur, le plus simple : double-cliquez sur le fichier <b>« Installer le raccourci sur le bureau.bat »</b> que Claude vous a donné. Sinon, dans la barre d\'adresse du navigateur, cliquez sur la petite icône <b>Installer</b> (un écran avec une flèche), tout à droite.';
 };
 if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol))navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
